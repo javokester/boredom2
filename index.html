@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>javokester's arcade</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: 'Courier New', monospace;
+    background: #0a0a0a;
+    color: #00ff88;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  .screen { display: none; min-height: 100vh; padding: 20px; flex-direction: column; align-items: center; justify-content: center; }
+  .screen.active { display: flex; }
+
+  /* launcher */
+  #screen-launcher header { text-align: center; margin-bottom: 30px; border-bottom: 2px solid #00ff88; padding-bottom: 15px; }
+  h1 { font-size: 2.8em; letter-spacing: 4px; text-shadow: 0 0 10px #00ff88; }
+  .subtitle { color: #888; margin-top: 8px; font-size: 0.9em; }
+  .grid { width: 100%; max-width: 900px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .card {
+    background: #1a1a1a; border: 1px solid #00ff88; padding: 30px 20px; color: #00ff88;
+    cursor: pointer; transition: all 0.15s; text-align: center;
+    font-family: inherit; font-size: 1em; min-height: 140px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .card:hover { background: #00ff88; color: #0a0a0a; box-shadow: 0 0 20px #00ff88; transform: translateY(-2px); }
+  .card h2 { font-size: 1.3em; margin-bottom: 8px; }
+  .card p { font-size: 0.85em; opacity: 0.7; }
+  footer { text-align: center; margin-top: 40px; color: #444; font-size: 0.8em; }
+
+  /* game screens */
+  .game-title { letter-spacing: 4px; text-shadow: 0 0 10px #00ff88; margin-bottom: 10px; font-size: 2em; }
+  .hud { display: flex; gap: 30px; margin-bottom: 15px; font-size: 1.1em; flex-wrap: wrap; justify-content: center; }
+  canvas { border: 2px solid #00ff88; box-shadow: 0 0 25px rgba(0,255,136,0.4); background: #050505; display: block; }
+  .controls { margin-top: 15px; opacity: 0.6; font-size: 0.85em; text-align: center; }
+  .back-btn {
+    margin-top: 20px; color: #00ff88; background: transparent; border: 1px solid #00ff88;
+    padding: 6px 14px; cursor: pointer; font-family: inherit; font-size: 1em;
+  }
+  .back-btn:hover { background: #00ff88; color: #0a0a0a; }
+  .canvas-wrap { position: relative; }
+  .overlay {
+    position: absolute; color: #00ff88; text-align: center; pointer-events: none;
+    text-shadow: 0 0 10px #00ff88; font-size: 1.4em; width: 100%; top: 45%; left: 0;
+  }
+  @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div id="screen-launcher" class="screen active">
+  <header>
+    <h1>JAVOKESTER ARCADE</h1>
+    <div class="subtitle">// localhost:8000 //</div>
+  </header>
+  <div class="grid">
+    <button class="card" data-game="snake"><h2>&gt; SNAKE</h2><p>classic. eat. grow. don't die.</p></button>
+    <button class="card" data-game="pong"><h2>&gt; PONG</h2><p>two paddles. one ball.</p></button>
+    <button class="card" data-game="gd"><h2>&gt; GEOMETRY DASH</h2><p>jump the spikes. don't splat.</p></button>
+  </div>
+  <footer>built by the javokester</footer>
+</div>
+
+<div id="screen-snake" class="screen">
+  <div class="game-title">SNAKE</div>
+  <div class="hud"><div>SCORE: <span id="snake-score">0</span></div><div>BEST: <span id="snake-best">0</span></div></div>
+  <div class="canvas-wrap"><canvas id="snake-canvas" width="400" height="400"></canvas><div id="snake-overlay" class="overlay"></div></div>
+  <div class="controls">arrows / WASD to move &middot; SPACE to restart</div>
+  <button class="back-btn" data-back>&lt; back to arcade</button>
+</div>
+
+<div id="screen-pong" class="screen">
+  <div class="game-title">PONG</div>
+  <div class="hud" style="font-size:1.5em;letter-spacing:8px;"><span id="pong-p1">0</span> : <span id="pong-p2">0</span></div>
+  <div class="canvas-wrap"><canvas id="pong-canvas" width="700" height="420"></canvas><div id="pong-overlay" class="overlay"></div></div>
+  <div class="controls">P1: W / S &middot; P2: &uarr; / &darr; &middot; SPACE to serve &middot; press 1 to toggle CPU (<span id="pong-cpu">ON</span>)</div>
+  <button class="back-btn" data-back>&lt; back to arcade</button>
+</div>
+
+<div id="screen-gd" class="screen">
+  <div class="game-title">GEOMETRY DASH</div>
+  <div class="hud"><div>DISTANCE: <span id="gd-dist">0</span></div><div>BEST: <span id="gd-best">0</span></div><div>ATTEMPT: <span id="gd-att">1</span></div></div>
+  <div class="canvas-wrap"><canvas id="gd-canvas" width="800" height="400"></canvas><div id="gd-overlay" class="overlay"></div></div>
+  <div class="controls">SPACE / UP / CLICK to jump &middot; hold for repeated jumps</div>
+  <button class="back-btn" data-back>&lt; back to arcade</button>
+</div>
+
+<script>
+'use strict';
+
+const keys = {};
+let currentGame = null;
+let raf = null;
+const games = {};
+
+function show(id) {
+  if (raf) { cancelAnimationFrame(raf); raf = null; }
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + id).classList.add('active');
+  currentGame = id === 'launcher' ? null : id;
+  if (currentGame && games[currentGame]) games[currentGame].start();
+}
+
+window.addEventListener('load', () => {
+  document.querySelectorAll('[data-game]').forEach(btn => {
+    btn.addEventListener('click', () => show(btn.dataset.game));
+  });
+  document.querySelectorAll('[data-back]').forEach(btn => {
+    btn.addEventListener('click', () => show('launcher'));
+  });
+});
+
+addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (currentGame && games[currentGame] && games[currentGame].onKey) games[currentGame].onKey(e);
+});
+addEventListener('keyup', e => {
+  keys[e.key.toLowerCase()] = false;
+  if (currentGame && games[currentGame] && games[currentGame].onKeyUp) games[currentGame].onKeyUp(e);
+});
+
+/* ===== SNAKE ===== */
+games.snake = {
+  init: false, snake: null, dir: null, nextDir: null, food: null, score: 0,
+  best: 0, alive: false, tickMs: 120, lastTick: 0, ctx: null, canvas: null,
+  scoreEl: null, bestEl: null, overlay: null,
+  setup() {
+    this.canvas = document.getElementById('snake-canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.scoreEl = document.getElementById('snake-score');
+    this.bestEl = document.getElementById('snake-best');
+    this.overlay = document.getElementById('snake-overlay');
+    this.best = parseInt(localStorage.getItem('snake_best') || '0', 10);
+    this.bestEl.textContent = this.best;
+    this.init = true;
+  },
+  reset() {
+    this.snake = [{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+    this.dir = {x:1,y:0}; this.nextDir = this.dir;
+    this.score = 0; this.tickMs = 120; this.alive = true;
+    this.lastTick = 0;
+    this.placeFood();
+    this.scoreEl.textContent = 0;
+    this.overlay.textContent = '';
+  },
+  placeFood() {
+    while (true) {
+      const f = {x: Math.floor(Math.random()*20), y: Math.floor(Math.random()*20)};
+      if (!this.snake.some(s => s.x===f.x && s.y===f.y)) { this.food = f; return; }
+    }
+  },
+  tick() {
+    if (!this.alive) return;
+    this.dir = this.nextDir;
+    const head = {x: this.snake[0].x+this.dir.x, y: this.snake[0].y+this.dir.y};
+    if (head.x<0||head.x>=20||head.y<0||head.y>=20) { this.die(); return; }
+    if (this.snake.some(s=>s.x===head.x&&s.y===head.y)) { this.die(); return; }
+    this.snake.unshift(head);
+    if (head.x===this.food.x && head.y===this.food.y) {
+      this.score++; this.scoreEl.textContent = this.score;
+      if (this.score>this.best) { this.best=this.score; this.bestEl.textContent=this.best; localStorage.setItem('snake_best',this.best); }
+      if (this.tickMs>60) this.tickMs -= 2;
+      this.placeFood();
+    } else this.snake.pop();
+  },
+  die() {
+    this.alive = false;
+    this.overlay.innerHTML = 'GAME OVER<br><span style="font-size:0.7em;opacity:0.7;">SPACE to restart</span>';
+  },
+  draw() {
+    const ctx = this.ctx;
+    ctx.fillStyle='#050505'; ctx.fillRect(0,0,400,400);
+    ctx.fillStyle='#ff4488';
+    ctx.fillRect(this.food.x*20+2, this.food.y*20+2, 16, 16);
+    this.snake.forEach((s,i)=>{
+      ctx.fillStyle = i===0 ? '#00ffaa' : '#00cc77';
+      ctx.fillRect(s.x*20+1, s.y*20+1, 18, 18);
+    });
+  },
+  loop(t) {
+    if (currentGame !== 'snake') return;
+    if (!this.lastTick) this.lastTick = t;
+    if (t - this.lastTick > this.tickMs) { this.tick(); this.lastTick = t; }
+    this.draw();
+    raf = requestAnimationFrame(ts => this.loop(ts));
+  },
+  start() {
+    if (!this.init) this.setup();
+    this.reset();
+    raf = requestAnimationFrame(ts => this.loop(ts));
+  },
+  onKey(e) {
+    const k = e.key.toLowerCase();
+    if ((k==='arrowup'||k==='w') && this.dir.y!==1) this.nextDir={x:0,y:-1};
+    else if ((k==='arrowdown'||k==='s') && this.dir.y!==-1) this.nextDir={x:0,y:1};
+    else if ((k==='arrowleft'||k==='a') && this.dir.x!==1) this.nextDir={x:-1,y:0};
+    else if ((k==='arrowright'||k==='d') && this.dir.x!==-1) this.nextDir={x:1,y:0};
+    else if (k===' ' && !this.alive) this.reset();
+    if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)) e.preventDefault();
+  }
+};
+
+/* ===== PONG ===== */
+games.pong = {
+  init: false, p1y: 0, p2y: 0, ball: null, scores: [0,0], serving: true, cpu: true,
+  ctx: null, canvas: null, W: 700, H: 420, PH: 80, PW: 10, B: 10,
+  setup() {
+    this.canvas = document.getElementById('pong-canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.p1El = document.getElementById('pong-p1');
+    this.p2El = document.getElementById('pong-p2');
+    this.cpuEl = document.getElementById('pong-cpu');
+    this.overlay = document.getElementById('pong-overlay');
+    this.init = true;
+  },
+  reset(full) {
+    if (full) { this.scores=[0,0]; this.cpu=true; this.cpuEl.textContent='ON'; this.p1El.textContent=0; this.p2El.textContent=0; }
+    this.p1y = (this.H - this.PH)/2; this.p2y = (this.H - this.PH)/2;
+    this.ball = {x:this.W/2, y:this.H/2, vx:0, vy:0};
+    this.serving = true;
+    this.overlay.innerHTML = 'SPACE to serve<br><span style="font-size:0.7em;opacity:0.7;">press 1 to toggle CPU</span>';
+  },
+  serve() {
+    this.serving = false; this.overlay.textContent = '';
+    const dir = Math.random()<0.5?-1:1;
+    const angle = (Math.random()-0.5)*0.6;
+    this.ball.vx = dir*5*Math.cos(angle);
+    this.ball.vy = 5*Math.sin(angle);
+  },
+  tick() {
+    if (keys['w']) this.p1y -= 6;
+    if (keys['s']) this.p1y += 6;
+    if (this.cpu) {
+      const t = this.ball.y - this.PH/2;
+      if (this.p2y < t-4) this.p2y += 5;
+      else if (this.p2y > t+4) this.p2y -= 5;
+    } else {
+      if (keys['arrowup']) this.p2y -= 6;
+      if (keys['arrowdown']) this.p2y += 6;
+    }
+    this.p1y = Math.max(0, Math.min(this.H-this.PH, this.p1y));
+    this.p2y = Math.max(0, Math.min(this.H-this.PH, this.p2y));
+    if (this.serving) return;
+    this.ball.x += this.ball.vx; this.ball.y += this.ball.vy;
+    if (this.ball.y<0 || this.ball.y>this.H-this.B) this.ball.vy *= -1;
+    if (this.ball.x<this.PW && this.ball.y+this.B>this.p1y && this.ball.y<this.p1y+this.PH) {
+      this.ball.x = this.PW;
+      this.ball.vx = Math.abs(this.ball.vx)*1.05;
+      this.ball.vy += ((this.ball.y+this.B/2)-(this.p1y+this.PH/2))*0.15;
+    }
+    if (this.ball.x>this.W-this.PW-this.B && this.ball.y+this.B>this.p2y && this.ball.y<this.p2y+this.PH) {
+      this.ball.x = this.W-this.PW-this.B;
+      this.ball.vx = -Math.abs(this.ball.vx)*1.05;
+      this.ball.vy += ((this.ball.y+this.B/2)-(this.p2y+this.PH/2))*0.15;
+    }
+    if (this.ball.x<-this.B) { this.scores[1]++; this.p2El.textContent=this.scores[1]; this.reset(false); }
+    else if (this.ball.x>this.W) { this.scores[0]++; this.p1El.textContent=this.scores[0]; this.reset(false); }
+  },
+  draw() {
+    const ctx = this.ctx;
+    ctx.fillStyle='#050505'; ctx.fillRect(0,0,this.W,this.H);
+    ctx.fillStyle='#003322';
+    for (let y=0;y<this.H;y+=20) ctx.fillRect(this.W/2-1, y, 2, 10);
+    ctx.fillStyle='#00ff88';
+    ctx.fillRect(0, this.p1y, this.PW, this.PH);
+    ctx.fillRect(this.W-this.PW, this.p2y, this.PW, this.PH);
+    ctx.fillRect(this.ball.x, this.ball.y, this.B, this.B);
+  },
+  loop() {
+    if (currentGame !== 'pong') return;
+    this.tick(); this.draw();
+    raf = requestAnimationFrame(() => this.loop());
+  },
+  start() {
+    if (!this.init) this.setup();
+    this.reset(true);
+    raf = requestAnimationFrame(() => this.loop());
+  },
+  onKey(e) {
+    if (e.key === ' ' && this.serving) this.serve();
+    if (e.key === '1') { this.cpu = !this.cpu; this.cpuEl.textContent = this.cpu ? 'ON' : 'OFF'; }
+    if (['ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+  }
+};
+
+/* ===== GEOMETRY DASH ===== */
+games.gd = {
+  init: false, player: null, obstacles: null, scrollX: 0, dist: 0, alive: true,
+  attempt: 1, jumpHeld: false, particles: null, hue: 140, best: 0,
+  W: 800, H: 400, GROUND: 340, GRAV: 0.9, JUMP: -14, SPEED: 6,
+  setup() {
+    this.canvas = document.getElementById('gd-canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.distEl = document.getElementById('gd-dist');
+    this.bestEl = document.getElementById('gd-best');
+    this.attEl = document.getElementById('gd-att');
+    this.overlay = document.getElementById('gd-overlay');
+    this.best = parseInt(localStorage.getItem('gd_best')||'0',10);
+    this.bestEl.textContent = this.best;
+    this.attempt = parseInt(localStorage.getItem('gd_att')||'1',10);
+    this.attEl.textContent = this.attempt;
+    this.canvas.addEventListener('mousedown', () => { if (currentGame==='gd') { this.jumpHeld = true; this.jump(); } });
+    this.canvas.addEventListener('mouseup', () => { this.jumpHeld = false; });
+    this.canvas.addEventListener('touchstart', e => { if (currentGame==='gd') { e.preventDefault(); this.jumpHeld = true; this.jump(); } });
+    this.canvas.addEventListener('touchend', e => { e.preventDefault(); this.jumpHeld = false; });
+    this.init = true;
+  },
+  reset() {
+    this.player = {x:120, y:this.GROUND-30, w:30, h:30, vy:0, onGround:true, rot:0};
+    this.obstacles = []; this.scrollX = 0; this.dist = 0; this.alive = true;
+    this.particles = []; this.hue = 140;
+    this.spawn();
+    this.overlay.textContent = '';
+  },
+  spawn() {
+    let x = 600;
+    for (let i=0;i<200;i++) {
+      const r = Math.random();
+      if (r<0.55) { this.obstacles.push({type:'spike', x, y:this.GROUND-30, w:30, h:30}); x += 180+Math.random()*120; }
+      else if (r<0.8) {
+        this.obstacles.push({type:'spike', x, y:this.GROUND-30, w:30, h:30});
+        this.obstacles.push({type:'spike', x:x+30, y:this.GROUND-30, w:30, h:30});
+        x += 230+Math.random()*100;
+      } else if (r<0.92) {
+        const bw = 60+Math.random()*60;
+        this.obstacles.push({type:'block', x, y:this.GROUND-40, w:bw, h:40});
+        x += bw+200+Math.random()*100;
+      } else {
+        this.obstacles.push({type:'block', x, y:this.GROUND-110, w:80, h:20});
+        this.obstacles.push({type:'spike', x:x+25, y:this.GROUND-30, w:30, h:30});
+        x += 280+Math.random()*100;
+      }
+    }
+  },
+  jump() {
+    if (!this.alive) { this.startNewAttempt(); return; }
+    if (this.player.onGround) { this.player.vy = this.JUMP; this.player.onGround = false; }
+  },
+  startNewAttempt() {
+    this.attempt++; localStorage.setItem('gd_att', this.attempt); this.attEl.textContent = this.attempt;
+    this.reset();
+  },
+  die() {
+    if (!this.alive) return;
+    this.alive = false;
+    for (let i=0;i<40;i++) {
+      this.particles.push({x:this.player.x+15, y:this.player.y+15,
+        vx:(Math.random()-0.5)*10, vy:(Math.random()-0.5)*10,
+        life:40, hue:this.hue+Math.random()*60-30});
+    }
+    if (this.dist>this.best) { this.best=this.dist; localStorage.setItem('gd_best',this.best); this.bestEl.textContent=this.best; }
+    this.overlay.innerHTML = 'CRASHED<br><span style="font-size:0.7em;opacity:0.7;">SPACE to retry</span>';
+  },
+  rectsOverlap(a,b) { return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y; },
+  pointInTri(px,py,ax,ay,bx,by,cx,cy) {
+    const d1=(px-bx)*(ay-by)-(ax-bx)*(py-by);
+    const d2=(px-cx)*(by-cy)-(bx-cx)*(py-cy);
+    const d3=(px-ax)*(cy-ay)-(cx-ax)*(py-ay);
+    const hasNeg=d1<0||d2<0||d3<0, hasPos=d1>0||d2>0||d3>0;
+    return !(hasNeg && hasPos);
+  },
+  tick() {
+    this.hue = (this.hue+0.5)%360;
+    if (this.alive) {
+      this.scrollX += this.SPEED;
+      this.dist = Math.floor(this.scrollX/10);
+      this.distEl.textContent = this.dist;
+      this.player.vy += this.GRAV; this.player.y += this.player.vy;
+      for (const o of this.obstacles) {
+        if (o.type !== 'block') continue;
+        const sx = o.x - this.scrollX;
+        if (sx+o.w<-50 || sx>this.W+50) continue;
+        const ob = {x:sx, y:o.y, w:o.w, h:o.h};
+        const pb = {x:this.player.x, y:this.player.y, w:this.player.w, h:this.player.h};
+        if (this.rectsOverlap(pb,ob)) {
+          const prevBottom = this.player.y - this.player.vy + this.player.h;
+          if (prevBottom <= ob.y+1 && this.player.vy>=0) {
+            this.player.y = ob.y - this.player.h; this.player.vy = 0; this.player.onGround = true;
+          } else { this.die(); return; }
+        }
+      }
+      if (this.player.y >= this.GROUND-this.player.h) { this.player.y = this.GROUND-this.player.h; this.player.vy = 0; this.player.onGround = true; }
+      if (this.player.onGround && this.player.y < this.GROUND-this.player.h) {
+        let on = false;
+        for (const o of this.obstacles) {
+          if (o.type !== 'block') continue;
+          const sx = o.x - this.scrollX;
+          if (this.player.x+this.player.w>sx && this.player.x<sx+o.w && Math.abs((this.player.y+this.player.h)-o.y)<2) { on=true; break; }
+        }
+        if (!on) this.player.onGround = false;
+      }
+      for (const o of this.obstacles) {
+        if (o.type !== 'spike') continue;
+        const sx = o.x - this.scrollX;
+        if (sx+o.w<0 || sx>this.W) continue;
+        const ax=sx, ay=o.y+o.h, bx=sx+o.w, by=o.y+o.h, cx=sx+o.w/2, cy=o.y;
+        const corners = [
+          [this.player.x, this.player.y],
+          [this.player.x+this.player.w, this.player.y],
+          [this.player.x, this.player.y+this.player.h],
+          [this.player.x+this.player.w, this.player.y+this.player.h],
+          [this.player.x+this.player.w/2, this.player.y+this.player.h]
+        ];
+        for (const [px,py] of corners) {
+          if (this.pointInTri(px,py,ax,ay,bx,by,cx,cy)) { this.die(); return; }
+        }
+      }
+      if (!this.player.onGround) this.player.rot += 0.2;
+      else this.player.rot = Math.round(this.player.rot/(Math.PI/2))*(Math.PI/2);
+      if (this.jumpHeld && this.player.onGround) this.jump();
+    } else {
+      for (const p of this.particles) { p.x+=p.vx; p.y+=p.vy; p.vy+=0.3; p.life--; }
+      this.particles = this.particles.filter(p=>p.life>0);
+    }
+  },
+  draw() {
+    const ctx = this.ctx, W = this.W, H = this.H, GROUND = this.GROUND, hue = this.hue;
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, `hsl(${hue},60%,8%)`);
+    g.addColorStop(1, `hsl(${(hue+60)%360},60%,4%)`);
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = `hsla(${hue},60%,30%,0.4)`; ctx.lineWidth = 1;
+    const off = this.scrollX%40;
+    for (let x=-off;x<W;x+=40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,GROUND); ctx.stroke(); }
+    for (let y=0;y<GROUND;y+=40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+    ctx.fillStyle = `hsl(${hue},70%,20%)`; ctx.fillRect(0, GROUND, W, H-GROUND);
+    ctx.strokeStyle = `hsl(${hue},100%,50%)`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0,GROUND); ctx.lineTo(W,GROUND); ctx.stroke();
+    ctx.fillStyle = `hsla(${hue},70%,30%,0.5)`;
+    for (let x=-(this.scrollX%40);x<W;x+=40) ctx.fillRect(x, GROUND+5, 20, H-GROUND-5);
+    for (const o of this.obstacles) {
+      const sx = o.x - this.scrollX;
+      if (sx+o.w<0 || sx>W) continue;
+      if (o.type==='spike') {
+        ctx.fillStyle = `hsl(${(hue+180)%360},100%,55%)`;
+        ctx.beginPath();
+        ctx.moveTo(sx, o.y+o.h); ctx.lineTo(sx+o.w, o.y+o.h); ctx.lineTo(sx+o.w/2, o.y);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.stroke();
+      } else {
+        ctx.fillStyle = `hsl(${(hue+90)%360},80%,45%)`;
+        ctx.fillRect(sx, o.y, o.w, o.h);
+        ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.strokeRect(sx, o.y, o.w, o.h);
+      }
+    }
+    if (this.alive) {
+      ctx.save();
+      ctx.translate(this.player.x+15, this.player.y+15);
+      ctx.rotate(this.player.rot);
+      ctx.fillStyle = `hsl(${hue},100%,55%)`;
+      ctx.fillRect(-15, -15, 30, 30);
+      ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.strokeRect(-15, -15, 30, 30);
+      ctx.fillStyle='#fff';
+      ctx.fillRect(-6,-6,4,4); ctx.fillRect(2,-6,4,4);
+      ctx.restore();
+    }
+    for (const p of this.particles) {
+      ctx.fillStyle = `hsla(${p.hue},100%,55%,${p.life/40})`;
+      ctx.fillRect(p.x-3, p.y-3, 6, 6);
+    }
+  },
+  loop() {
+    if (currentGame !== 'gd') return;
+    this.tick(); this.draw();
+    raf = requestAnimationFrame(() => this.loop());
+  },
+  start() {
+    if (!this.init) this.setup();
+    this.reset();
+    raf = requestAnimationFrame(() => this.loop());
+  },
+  onKey(e) {
+    if (e.key===' '||e.key==='ArrowUp'||e.key==='w'||e.key==='W') {
+      e.preventDefault(); this.jumpHeld = true; this.jump();
+    }
+  },
+  onKeyUp(e) {
+    if (e.key===' '||e.key==='ArrowUp'||e.key==='w'||e.key==='W') this.jumpHeld = false;
+  }
+};
+</script>
+</body>
+</html>
